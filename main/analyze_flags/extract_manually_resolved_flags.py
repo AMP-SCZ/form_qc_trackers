@@ -332,7 +332,7 @@ def recover_flags(dbx, sources, output_path):
 
 def default_sources(config, networks=NETWORKS):
     testing = config.get("testing_enabled") == "True"
-    production = "/Apps/Automated QC Trackers/"
+    production = "/Automated Form QC Trackers/"
     test_base = production + "refactoring_tests/"
     base = test_base if testing else production
     sources = []

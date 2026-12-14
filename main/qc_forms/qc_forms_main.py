@@ -9,6 +9,7 @@ import random
 parent_dir = "/".join(os.path.realpath(__file__).split("/")[0:-2])
 sys.path.insert(1, parent_dir)
 from utils.utils import Utils
+from utils.db_loader import read_combined
 from qc_forms.qc_types.general_checks import GeneralChecks
 from qc_forms.qc_types.fluid_checks import FluidChecks
 from qc_forms.qc_types.clinical_checks.clinical_checks_main import ClinicalChecksMain
@@ -18,7 +19,13 @@ from qc_forms.qc_types.multi_tp_checks import MultiTPChecks
 from qc_forms.qc_types.date_checks import DateChecks
 from qc_forms.qc_types.cross_checks import CrossChecks
 from qc_forms.qc_types.proposed_checks import ProposedChecks
-
+from qc_forms.qc_types.clinical_checks.ac31_psychs_checks import Ac31PsychsChecks
+from qc_forms.qc_types.clinical_checks.conversion_checks import ConversionOnsetChecks
+from qc_forms.qc_types.calc_field_checks import CalcFieldChecks
+from qc_forms.qc_types.additional_checks import (
+    ImmigrationChecks,
+    FloatingFormGapChecks,
+)
 class QCFormsMain():
     def __init__(self):
         self.utils = Utils()
@@ -51,7 +58,7 @@ class QCFormsMain():
         'converted_branching_logic', 'excluded_branching_logic_vars',
         'team_report_forms', 'grouped_variables', 'variables_added_later',
         'raw_csv_conversions', 'variable_ranges', 'earliest_latest_dates_per_tp',
-        'missingness_domain_forms']:
+        'missingness_domain_forms', 'variable_exclusions']:
             self.form_check_info[filename] = self.utils.load_dependency_json(f"{filename}.json")
 
         # Scheduled-form lookups disagree on cohort-key casing across the
@@ -177,7 +184,19 @@ class QCFormsMain():
         }
         processed_tp_pairs = set()
         for network in self.utils.pipeline_networks:
+            # PSYCHS follow-up ac31 check needs every PSYCHS visit of a
+            # subject at once: it keeps the PSYCHS columns of each timepoint
+            # as the loop below loads it and flags after the last timepoint.
+            ac31_checks = Ac31PsychsChecks(network, self.form_check_info)
+            # Conversion date / PSYCHS onset rules (Ofer): same pattern, all visits at once.
+            conv_onset_checks = ConversionOnsetChecks(network, self.form_check_info)
+            # Calculated fields: recompute every formula in the live data
+            # dictionary. Same pattern as ac31: collect each visit, then
+            # flag after the last one (some formulas read other visits).
+            calc_field_checks = CalcFieldChecks(network, self.form_check_info)
             multi_tp_path = f"{self.depen_path}multi_tp_{network}_combined.csv"
+
+
             """
             multi_tp_df = pd.read_csv(multi_tp_path,
             keep_default_na = False)
@@ -202,7 +221,7 @@ class QCFormsMain():
                 # for that subject as "resolved" with today's date — destroying
                 # QC history. Better to halt and let an operator fix the CSV.
                 try:
-                    combined_df = pd.read_csv(
+                    combined_df = read_combined(
                         csv_path,
                         keep_default_na=False,
                         encoding='utf-8',
@@ -237,6 +256,9 @@ class QCFormsMain():
                         f"{csv_path}. Refusing to continue because an empty "
                         "expected export would make prior flags appear "
                         "resolved. Regenerate the combined CSV and re-run.")
+                ac31_checks.collect(tp, combined_df)
+                conv_onset_checks.collect(tp, combined_df)
+                calc_field_checks.collect(tp, combined_df)
                 # CrossChecks sees the complete dataframe before the legacy
                 # per-row guard below. Unknown subjects must fail loudly here;
                 # silently dropping them would make prior flags look resolved.
@@ -268,6 +290,28 @@ class QCFormsMain():
                 # (network, timepoint).
                 row_flags_before = len(final_output)
                 rows_iterated = 0
+                # Additional QC checks - PRESCIENT only
+                # Run once per combined DataFrame, not once per participant.
+
+                if network == "PRESCIENT":
+
+                    if tp == "baseline":
+                        immigration_checks = ImmigrationChecks(
+                            combined_df,
+                            tp,
+                            network,
+                            self.form_check_info,
+                        )
+                        final_output.extend(immigration_checks())
+
+                    elif tp == "floating":
+                        floating_gap_checks = FloatingFormGapChecks(
+                            combined_df,
+                            tp,
+                            network,
+                            self.form_check_info,
+                        )
+                        final_output.extend(floating_gap_checks())
                 for row in combined_df.itertuples():
                     rows_iterated += 1
                     #print(row.Index)
@@ -353,6 +397,56 @@ class QCFormsMain():
                         time.perf_counter() - tp_start,
                         int(len(combined_df)),
                     ))
+            # After the network's last timepoint: run the ac31 check once,
+            # with every PSYCHS visit collected (must stay OUTSIDE the tp loop).
+            final_output.extend(ac31_checks())
+            final_output.extend(conv_onset_checks())
+            final_output.extend(calc_field_checks())
+            # A blank question that the ac31 flag already names (same
+            # participant, visit and variable) is flagged once, by ac31:
+            # drop the matching "Variable is blank." flag.
+            named = getattr(ac31_checks, "named_fields", set())
+            if named:
+                def _named_by_ac31(output):
+                    message = str(output.get('error_message', ''))
+                    if not message.rstrip().endswith('Variable is blank.'):
+                        return False
+                    variable = (output.get('displayed_variable')
+                                or message.split(' : ', 1)[0])
+                    if isinstance(variable, (list, tuple)):
+                        variable = variable[0] if variable else ''
+                    return (output.get('subject'),
+                            output.get('displayed_timepoint'),
+                            str(variable).strip()) in named
+                before = len(final_output)
+                final_output[:] = [o for o in final_output
+                                   if not _named_by_ac31(o)]
+                print(f"[ac31_psychs_checks] {network}: "
+                      f"{before - len(final_output)} 'Variable is blank.' "
+                      f"flags left out (already named in an ac31 flag)")
+
+            # SCID flags use the team's new wording, where two different
+            # checks can end in the same text (e.g. "missing code" and
+            # "blank" both become "Value is unexpectedly blank or
+            # missing"). Keep one flag per visit, form and text.
+            seen, before = set(), len(final_output)
+            kept = []
+            for output in final_output:
+                if not str(output.get('displayed_form', '')).startswith('scid5'):
+                    kept.append(output)
+                    continue
+                key = (output.get('network'), output.get('subject'),
+                       output.get('displayed_timepoint'),
+                       output.get('displayed_form'),
+                       output.get('error_message'))
+                if key not in seen:
+                    seen.add(key)
+                    kept.append(output)
+            final_output[:] = kept
+            if before != len(final_output):
+                print(f"[qc_forms_main] {network}: {before - len(final_output)} "
+                      "SCID flags with the same wording as another flag of "
+                      "the same visit left out")
 
         skipped_tp_pairs = expected_tp_pairs - processed_tp_pairs
         if skipped_tp_pairs:

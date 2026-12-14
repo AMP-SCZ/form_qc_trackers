@@ -298,10 +298,29 @@ class OrganizeReports():
                         'chrpsychs_fu_'+ str(x) + key + number+'_app',
                         'hcpsychs_fu_'+ str(x) + key + number,'hcpsychs_fu_'+
                         str(x) + key + number+'_app'])
+
         essential_psychs_vars.extend(['chrpsychs_scr_e11',
             'chrpsychs_scr_e27','chrpsychs_scr_e11_app',
             'chrpsychs_scr_e27_app','chrpsychs_fu_e27',
             'chrpsychs_fu_e27_app','hcpsychs_fu_e27','hcpsychs_fu_e27_app'])
+
+        # PSYCHS questions the team asked to blank-check (Dec 2026).
+        # Calculated fields left out. If Ofer's ac31 check already names a
+        # question for a visit, qc_forms_main.py drops the blank flag.
+        essential_psychs_vars.extend([
+            'chrpsychs_scr_1a0', 'chrpsychs_scr_1b0', 'chrpsychs_scr_1d0',
+            'chrpsychs_scr_1a5', 'chrpsychs_scr_1a8', 'chrpsychs_scr_1a9',
+            'chrpsychs_scr_1b8', 'chrpsychs_scr_1b9', 'chrpsychs_scr_1b16',
+            'chrpsychs_scr_1d5', 'chrpsychs_scr_1d6', 'chrpsychs_scr_1d18',
+            'chrpsychs_scr_1d19', 'chrpsychs_scr_e10', 'chrpsychs_scr_e24',
+            'chrpsychs_fu_1c0', 'chrpsychs_fu_1d0', 'chrpsychs_fu_1c5',
+            'chrpsychs_fu_1c8', 'chrpsychs_fu_1c9', 'chrpsychs_fu_1d5',
+            'chrpsychs_fu_1d6', 'chrpsychs_fu_1d18', 'chrpsychs_fu_1d19',
+            'chrpsychs_fu_e24',
+            'hcpsychs_fu_1c0', 'hcpsychs_fu_1d0', 'hcpsychs_fu_1c5',
+            'hcpsychs_fu_1c8', 'hcpsychs_fu_1c9', 'hcpsychs_fu_1d5',
+            'hcpsychs_fu_1d6', 'hcpsychs_fu_1d18', 'hcpsychs_fu_1d19',
+            'hcpsychs_fu_e24'])
 
         return essential_psychs_vars
 

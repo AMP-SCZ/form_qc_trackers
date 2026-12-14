@@ -3,6 +3,7 @@ import pandas as pd
 import os
 import sys
 import json
+import re
 from datetime import datetime
 parent_dir = "/".join(os.path.realpath(__file__).split("/")[0:-2])
 sys.path.insert(1, parent_dir)
@@ -20,6 +21,16 @@ from utils.branching_logic_eval import (
 # parse+compile cycles per run — measured in minutes. The compiled object
 # evaluates in microseconds.
 _compile_bl = compile_branching_logic
+
+# New wording of SCID flags, from flag_categories.xlsx (same file and code
+# the dashboard uses for priorities). If it can't be loaded, flags keep
+# their old wording - said loudly, because that changes every SCID flag.
+try:
+    from analyze_flags.qc_dashboard import flag_categories as _flag_wording
+except Exception as _error:      # pragma: no cover
+    _flag_wording = None
+    print("[form_check] WARNING: SCID flag wording file could not be loaded "
+          f"({_error}); SCID flags keep their old wording.")
 
 
 # config.json is loaded read-only at runtime and is identical across every
@@ -69,6 +80,7 @@ class FormCheck():
         self.forms_per_report = form_check_info['team_report_forms']
         self.grouped_vars = form_check_info['grouped_variables']
         self.vars_added_later = form_check_info['variables_added_later']
+        self.variable_exclusions = form_check_info['variable_exclusions']
         self.raw_csv_converters = form_check_info['raw_csv_conversions']
         self.variable_ranges = form_check_info['variable_ranges']
         self.tp_date_ranges = form_check_info['earliest_latest_dates_per_tp']
@@ -76,6 +88,7 @@ class FormCheck():
             'missingness_domain_forms', {})
         self.cognition_csvs = form_check_info['cognition_csvs']
         self.missing_code_list = self.utils.missing_code_list
+
         
         self.prescient_forms_no_compl_status = [
         'family_interview_for_genetic_studies_figs']
@@ -95,6 +108,10 @@ class FormCheck():
         self.config_info = form_check_info.get('config_info')
         if self.config_info is None:
             self.config_info = _load_config(self.absolute_path)
+
+        # form -> True/False: "only admin fields filled" for the row this
+        # checker was built for (see only_admin_fields_filled).
+        self._admin_only_by_form = {}
 
 
     def call_checks(self):
@@ -121,6 +138,16 @@ class FormCheck():
             if not (all(instance.standard_form_filter(
             curr_row, form) for form in filtered_forms)):
                 return
+
+            # filters out forms where only admin fields are filled
+            # (username, entry date ...): the form is not really started,
+            # so no check of any kind runs on it.
+            # A check whose own variable is filled always runs (e.g.
+            # chrpenn_complete = 2 "not completed" on an otherwise empty form).
+            if (any(instance.form_only_admin_filled(curr_row, form)
+                    for form in filtered_forms)
+                    and not instance.check_vars_filled(curr_row, all_vars)):
+                return
                 
             # filters out form if variables not in dataframe
             if not all(hasattr(curr_row, var) for var in all_vars):
@@ -129,6 +156,18 @@ class FormCheck():
             if filter_excl_vars:
                 excl_vars = instance.general_check_vars['excluded_vars'][instance.network]
                 if any(var in excl_vars for var in all_vars):
+                    return
+
+            # filters variables excluded for a specific network/form/timepoint
+            network_exclusions = instance.variable_exclusions.get(instance.network, {})
+
+            for form in filtered_forms:
+                tp_exclusions = network_exclusions.get(form, {}).get(
+                    instance.timepoint, {}
+                )
+                excluded_vars = tp_exclusions.get('variables', [])
+
+                if any(var in excluded_vars for var in all_vars):
                     return
 
             # error message set to what the QC function returns
@@ -154,6 +193,154 @@ class FormCheck():
             instance.final_output_list.append(error_output)
 
         return qc_check
+
+    # ------------------------------------------------------------------
+    # Forms where only admin fields are filled count as "not started"
+    # ------------------------------------------------------------------
+    # Admin fields are filled for bookkeeping (username, entry date), not
+    # real answers. They are read once from <dependencies>/admin_fields.json
+    # ({"PRONET": [...], "PRESCIENT": [...]}). If that file is missing,
+    # these name patterns are used instead.
+    _ADMIN_FIELD_RE = re.compile(
+        r'_(entry_date|redcap_users?|redacp_user|username)(_fu)?$')
+    _admin_fields_cache = {}
+    # (network, form) -> (admin fields, answer fields) of that form
+    _admin_split_cache = {}
+
+    def _admin_fields(self):
+        """Admin field names for this network (read once per run)."""
+        if self.network not in FormCheck._admin_fields_cache:
+            try:
+                fields = set(self.utils.load_dependency_json(
+                    'admin_fields.json').get(self.network, []))
+            except (OSError, ValueError):
+                fields = set()
+            if not fields:
+                print("[form_check] admin_fields.json not found or "
+                      f"empty for {self.network}; using name patterns.")
+            FormCheck._admin_fields_cache[self.network] = fields
+        return FormCheck._admin_fields_cache[self.network]
+
+    def _is_admin_field(self, var):
+        fields = self._admin_fields()
+        if fields:
+            return var in fields
+        return bool(self._ADMIN_FIELD_RE.search(var))
+
+    # Fields REDCap fills in automatically. Read once from the data
+    # dictionary; these are always included in case it can't be read.
+    _AUTO_FILL_TAGS = re.compile(
+        r'@(DEFAULT|CALCTEXT|CALCDATE|NOW|TODAY|SETVALUE)\b', re.I)
+    _AUTO_FILLED_FALLBACK = {'chrscid_scid_type', 'chrscid_lifechart_check',
+                             'chrscid_s_skip'}
+    _auto_filled_cache = None
+
+    def _auto_filled_fields(self):
+        if FormCheck._auto_filled_cache is None:
+            fields = set(self._AUTO_FILLED_FALLBACK)
+            try:
+                dd = self.utils.read_data_dictionary()
+                cols = {c.lower(): c for c in dd.columns}
+                name = next(cols[c] for c in cols
+                            if 'field' in c and 'name' in c
+                            or c.startswith('variable'))
+                ftype = next(cols[c] for c in cols
+                             if 'type' in c and 'valid' not in c)
+                note = next((cols[c] for c in cols if 'annotation' in c), None)
+                for _, r in dd.iterrows():
+                    annotation = str(r[note]) if note else ''
+                    if (str(r[ftype]).strip().lower() == 'calc'
+                            or self._AUTO_FILL_TAGS.search(annotation)):
+                        fields.add(str(r[name]).strip())
+            except Exception as exc:
+                print("[form_check] could not read the data dictionary for "
+                      f"auto-filled fields ({exc}); using the built-in list.")
+            print(f"[form_check] {len(fields)} auto-filled fields are not "
+                  "counted as answers when deciding if a form was started.")
+            FormCheck._auto_filled_cache = fields
+        return FormCheck._auto_filled_cache
+
+    def _is_auto_filled(self, var):
+        base = re.sub(r'___\w+$', '', var)       # checkbox columns: x___1
+        return base in self._auto_filled_fields()
+
+    def _admin_split(self, form):
+        """(admin fields, answer fields) of a form, worked out once."""
+        key = (self.network, form)
+        if key not in FormCheck._admin_split_cache:
+            form_info = self.important_form_vars.get(form, {})
+            # Status fields are set even when nothing was entered
+            # (missing button, completion status, missing reason).
+            status_vars = {form_info.get('missing_var', ''),
+                           form_info.get('completion_var', ''),
+                           form_info.get('missing_spec_var', '')}
+            # Every field of this form that the QC looks at
+            form_vars = set(form_info.get('non_branch_logic_vars', []))
+            for report_forms in self.general_check_vars['blank_check_vars'][
+                    self.network].values():
+                form_vars.update(report_forms.get(form, []))
+            form_vars = {
+                var for var in form_vars
+                if var and var not in status_vars
+                # only the REDCap status field <form>_complete is bookkeeping;
+                # questions like chrpenn_complete are real answers
+                and var != f'{form}_complete'
+                and not re.search(r'_missing_spec(_fu)?$', var)
+                and not re.search(r'_missing(_\w+)?$', var)}
+            admin = [var for var in form_vars if self._is_admin_field(var)]
+            # Fields REDCap fills in by itself (@DEFAULT, calculations ...)
+            # are neither admin nor answers: they don't show the form was
+            # started (e.g. SCID chrscid_scid_type @DEFAULT='6').
+            answers = [var for var in form_vars
+                       if not self._is_admin_field(var)
+                       and not self._is_auto_filled(var)]
+            FormCheck._admin_split_cache[key] = (admin, answers)
+        return FormCheck._admin_split_cache[key]
+
+    def only_admin_fields_filled(self, row, form):
+        """
+        True if at least one admin field of this form is filled (e.g.
+        username, entry date) and none of its real fields are.
+        Such a form counts as not started: no QC check runs on it.
+        If any real field is filled, this is False and every check runs
+        as usual (including blank flags for a missing entry date or
+        interview date).
+        """
+        def filled(var):
+            return str(getattr(row, var, '')).strip() not in (
+                '', 'nan', 'None')
+
+        admin, answers = self._admin_split(form)
+        if not admin or not answers:
+            return False
+        return (any(filled(var) for var in admin)
+                and not any(filled(var) for var in answers))
+
+    def check_vars_filled(self, row, all_vars):
+        """True if any non-admin variable this check looks at is filled."""
+        if isinstance(all_vars, str):
+            all_vars = [all_vars]
+        for var in all_vars or []:
+            if (not isinstance(var, str) or self._is_admin_field(var)
+                    or self._is_auto_filled(var)):
+                continue
+            # status fields are always set, so they don't show the form
+            # was started: REDCap's <form>_complete and missing buttons/reasons
+            if (var.endswith('_complete')
+                    and var[:-len('_complete')] in self.important_form_vars):
+                continue
+            if re.search(r'_missing(_spec)?(_fu)?(_\d+)?$', var):
+                continue
+            if str(getattr(row, var, '')).strip() not in ('', 'nan', 'None'):
+                return True
+        return False
+
+    def form_only_admin_filled(self, row, form):
+        """only_admin_fields_filled, remembered per form for this row."""
+        if form not in self._admin_only_by_form:
+            self._admin_only_by_form[form] = self.only_admin_fields_filled(
+                row, form)
+        return self._admin_only_by_form[form]
 
     def check_if_next_tp(self,
         curr_row : tuple
@@ -370,6 +557,14 @@ class FormCheck():
         if self.timepoint == 'screening':
             row_output["priority"] = True
         
+        # SCID flags use the team's new wording (flag_categories.xlsx).
+        if _flag_wording is not None and (
+                str(row_output['displayed_variable']).startswith(
+                    ('chrscid', 'hcscid'))
+                or str(row_output['displayed_form']).startswith('scid5')):
+            row_output['error_message'] = _flag_wording.reword(
+                row_output['displayed_variable'], row_output['error_message'])
+
         row_output['error_message'] = row_output[
         'displayed_variable'] + ' : ' + row_output['error_message']
 

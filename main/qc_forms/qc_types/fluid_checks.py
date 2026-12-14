@@ -1,4 +1,5 @@
 import pandas as pd
+import math
 
 import os
 import sys
@@ -8,7 +9,7 @@ sys.path.insert(1, parent_dir)
 
 from utils.utils import Utils
 from qc_forms.form_check import FormCheck
-from analyze_flags.canonicalize import escape_specific_flag_value
+from analyze_flags.qc_dashboard.canonicalize import escape_specific_flag_value
 from datetime import datetime
 
 class FluidChecks(FormCheck):
@@ -33,6 +34,7 @@ class FluidChecks(FormCheck):
 
     def call_checks(self, row):
         self.call_blood_checks(row)
+        self.current_health_status_checks(row)
         
     def call_blood_checks(self,row):
         form = 'blood_sample_preanalytic_quality_assurance'
@@ -55,28 +57,129 @@ class FluidChecks(FormCheck):
         if self.network != 'PRESCIENT':
             self.cross_subject_blood_duplicate_check(row)
 
-    def cbc_differential_check(self,row):
-        """Checks for additional errors in
-        CBC with differntial form"""
+    # def cbc_differential_check(self,row):
+    #     """Checks for additional errors in
+    #     CBC with differntial form"""
+    #     forms = ['cbc_with_differential']
+    #     blood_reports = ['Main Report','Blood Report','Fluids Report']
+
+    #     self.white_bc_check(row,forms,['chrcbc_wbcinrange',
+    #     'chrcbc_wbcsum','chrcbc_wbc'],{"reports":blood_reports})
+    #     self.cbc_compl_check(row,['cbc_with_differential'],
+    #     ['cbc_with_differential_complete','chrblood_cbc'],
+    #     {"reports":blood_reports,"affected_forms":
+    #     ['cbc_with_differential','blood_sample_preanalytic_quality_assurance']})
+
+    #     if self.network != 'PRESCIENT':
+    #         self.cbc_unit_checks(row)
+
+    
+    def cbc_differential_check(self, row):
+        """Check CBC values without site-specific conversions."""
+
         forms = ['cbc_with_differential']
-        blood_reports =  ['Main Report','Blood Report','Fluids Report']
+        blood_reports = [
+            'Main Report', 'Blood Report', 'Fluids Report'
+        ]
+        output_changes = {'reports': blood_reports}
 
-        self.white_bc_check(row,forms,['chrcbc_wbcinrange',
-        'chrcbc_wbcsum','chrcbc_wbc'],{"reports":blood_reports})
-        self.cbc_compl_check(row,['cbc_with_differential'],
-        ['cbc_with_differential_complete','chrblood_cbc'],
-        {"reports":blood_reports,"affected_forms":
-        ['cbc_with_differential','blood_sample_preanalytic_quality_assurance']})
+        # Existing WBC differential consistency check
+        self.white_bc_check(
+            row, forms,
+            ['chrcbc_wbcsum', 'chrcbc_wbc'],
+            output_changes
+        )
 
-        if self.network != 'PRESCIENT':
-            self.cbc_unit_checks(row)
+        # Existing CBC completion check
+        self.cbc_compl_check(
+            row, forms,
+            ['cbc_with_differential_complete', 'chrblood_cbc'],
+            {
+                'reports': blood_reports,
+                'affected_forms': [
+                    'cbc_with_differential',
+                    'blood_sample_preanalytic_quality_assurance'
+                ]
+            }
+        )
+
+        
+        # CBC plausibility checks using original REDCap values.
+        # No site-specific rules, conversions, or recalculations.
+
+        if str(self.network).upper() == 'PRESCIENT':
+            cbc_plausible_ranges = {
+                # ENABLED FOR PRESCIENT
+                'chrcbc_rbc': (2, 13),
+                'chrcbc_mcv': (55, 110),
+                'chrcbc_mpv': (4, 14),
+                'chrcbc_platelets': (50, 700),
+                'chrcbc_mch': (15, 40),  
+
+            
+                # DISABLED FOR PRESCIENT - pending review
+                # 'chrcbc_hgb': (70, 200),     # 421 flags
+                # 'chrcbc_hct': (20, 58),      # 1277 flags
+                # 'chrcbc_mchc': (250, 370),   # 260 flags
+            }
+
+        elif str(self.network).upper() == 'PRONET':
+            cbc_plausible_ranges = {
+                # ENABLED FOR PRONET
+                'chrcbc_hct': (20, 58),
+                'chrcbc_mch': (15, 40),
+                'chrcbc_rbc': (2, 13),
+                'chrcbc_mcv': (55, 110),
+                'chrcbc_mpv': (4, 14),
+                'chrcbc_platelets': (50, 700),
+
+                # DISABLED FOR PRONET - pending review
+                # 'chrcbc_hgb': (70, 200),     # 1275 flags
+                # 'chrcbc_mchc': (250, 370),   # 1297 flags
+            }
+
+        else:
+            cbc_plausible_ranges = {}
+
+        for var, (min_val, max_val) in cbc_plausible_ranges.items():
+            self.cbc_plausible_range_check(
+                row, forms, [var], output_changes,
+                min_val=min_val,
+                max_val=max_val
+            )
+
+
+    
+    def _cbc_number(self, row, variable):
+        """Read a valid number without treating missing codes as data."""
+        raw = getattr(row, variable, None)
+
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+        if not math.isfinite(value):
+            return None
+
+        missing = {
+            float(x) for x in self.missing_code_list
+            if self.utils.can_be_float(x)
+        }
+
+        return None if value in missing else value
+
+
+
 
     def cbc_unit_checks(self, row):
         forms = ['cbc_with_differential']
         reports =  ['Main Report','Blood Report','Fluids Report']
-        gt_unit_ranges = {'chrcbc_wbc':30,'chrcbc_neut':20,'chrcbc_rbc':12,\
+        gt_unit_ranges = {'chrcbc_wbc':30,'chrcbc_neut':20,\
         'chrcbc_lymph':20,'chrcbc_eos':5,'chrcbc_monos':5,'chrcbc_baso':5}
-        lt_unit_ranges = {'chrcbc_monos':0.1,'chrcbc_hct':1}
+        lt_unit_ranges = {'chrcbc_monos':0.1,
+        #'chrcbc_hct':1
+        }
 
         for var, value_range in gt_unit_ranges.items():
             self.cbc_range_check(row,forms, [var],
@@ -118,6 +221,37 @@ class FluidChecks(FormCheck):
             if ((gt == True and float(cbc_val) > threshold) or 
             (gt == False and float(cbc_val) < threshold)):
                 return f'Incorrect units used ({cbc_var} = {cbc_val})'
+
+   
+    @FormCheck.standard_qc_check_filter
+    def cbc_plausible_range_check(
+        self, row, filtered_forms,
+        all_vars, changed_output_vals,
+        bl_filtered_vars=[],
+        filter_excl_vars=True,
+        min_val=None, max_val=None
+    ):
+        """
+        Flag original CBC values outside the specified range.
+        No site rules, conversions, or recalculations.
+        """
+
+        variable = all_vars[0]
+        value = self._cbc_number(row, variable)
+
+        if value is None:
+            return
+
+        if min_val <= value <= max_val:
+            return
+
+        return (
+            f'Implausible CBC value '
+            f'({variable} = {value:g}). '
+            f'Expected range: {min_val}–{max_val}. '
+            'Verify the original laboratory value and units.'
+        )
+
         
     @FormCheck.standard_qc_check_filter    
     def blood_vol_check(self, row, filtered_forms,
@@ -131,8 +265,8 @@ class FluidChecks(FormCheck):
             self.utils.can_be_float(vol):
                 if float(vol) <= 0:
                     return  f'Volume ({vol_var} = {vol}) is less than or equal to 0'
-                elif float(vol) > 1.1:
-                    return  f'Volume ({vol_var} = {vol}) is greater than 1.1'
+                elif float(vol) > 2:
+                    return  f'Volume ({vol_var} = {vol}) is greater than 2'
             
     @FormCheck.standard_qc_check_filter 
     def check_blood_freeze(self, row, filtered_forms,
@@ -156,11 +290,12 @@ class FluidChecks(FormCheck):
             and self.utils.can_be_float(row.chrcbc_wbc)):
                 wbc_sum = float(row.chrcbc_wbcsum)
                 wbc = float(row.chrcbc_wbc)
-                if (wbc_sum < (wbc-(0.1*wbc))) or wbc_sum > (wbc+(0.1*wbc)):
-                    return (f'Sum of absolute neutrophils, lymphocytes,'
-                        f' monocytes, basophils, and eosinophils'
-                        f' ({row.chrcbc_wbcsum}) is not within 10% of '
-                        f' WBC count ({row.chrcbc_wbc}).')
+                if abs(wbc_sum - wbc) > 0.25:
+                    return (
+                        f"WBC differential sum ({wbc_sum}) differs "
+                        f"from total WBC ({wbc}) by more than "
+                        f"0.25 K/µL."
+                    )
 
     @FormCheck.standard_qc_check_filter
     def cbc_compl_check(self,row, filtered_forms,
@@ -352,7 +487,7 @@ class FluidChecks(FormCheck):
     def check_blood_interview_date_gap(self, row):
         """
         Cross-timepoint check: the baseline and month 2 blood-draw form
-        interview dates should be within 90 days of each other, with the
+        interview dates should be within 365 days of each other, with the
         month 2 date falling after the baseline date. Both dates are collected
         per subject in process_variables/collect_subject_info.py
         (blood_interview_date_baseline / blood_interview_date_month2), and are
@@ -385,10 +520,10 @@ class FluidChecks(FormCheck):
             error_message = (
                 f"Month 2 blood interview date ({m2_day}) is before the "
                 f"baseline blood interview date ({bl_day}).")
-        elif days_apart > 90:
+        elif days_apart > 365:
             error_message = (
                 f"Baseline ({bl_day}) and month 2 ({m2_day}) blood interview "
-                f"dates are {days_apart} days apart (should be within 90 days).")
+                f"dates are {days_apart} days apart (should be within 365 days).")
         else:
             return
 
@@ -399,6 +534,177 @@ class FluidChecks(FormCheck):
             row, forms, ['chrblood_interview_date'], error_message,
             output_changes)
         self.final_output_list.append(error_output)
+
+    
+
+    
+    
+    def current_health_status_checks(self, row):
+        """Flag raw vital-sign entries; do not modify source values."""
+        forms = ['current_health_status']
+        output = {'reports': ['Main Report']}
+
+        checks = {
+            'height': ['chrchs_height', 'chrchs_heightunits'],
+            'weight': ['chrchs_weight', 'chrchs_weightunits'],
+            'temperature': ['chrchs_bodytemp', 'chrchs_bodytempunits'],
+            'bmi': ['chrchs_height', 'chrchs_heightunits',
+                    'chrchs_weight', 'chrchs_weightunits', 'chrchs_bmi'],
+            'blood_pressure': ['chrchs_systolic', 'chrchs_diastolic'],
+        }
+
+        for check_type, variables in checks.items():
+            self.health_status_check(
+                row, forms, variables, output, check_type=check_type
+            )
+
+    def _health_number(self, row, variable):
+        """Parse numeric values, excluding study missing codes."""
+        raw = getattr(row, variable, None)
+
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+        if not math.isfinite(value):
+            return None
+
+        if (raw in self.utils.missing_code_set
+                or value in self.utils.missing_code_set
+                or str(value) in self.utils.missing_code_set):
+            return None
+
+        return value
+
+    @FormCheck.standard_qc_check_filter
+    def health_status_check(
+        self, row, filtered_forms, all_vars, changed_output_vals,
+        bl_filtered_vars=[], filter_excl_vars=True, check_type=None
+    ):
+        get = lambda var: self._health_number(row, var)
+
+        # HEIGHT, WEIGHT, BODY TEMPERATURE
+        if check_type in ('height', 'weight', 'temperature'):
+            specs = {
+                'height': ('chrchs_height', 'chrchs_heightunits',
+                           (107, 241), (42, 95), 'cm', 'inches'),
+                'weight': ('chrchs_weight', 'chrchs_weightunits',
+                           (29, 191), (63, 420), 'kg', 'pounds'),
+                'temperature': ('chrchs_bodytemp', 'chrchs_bodytempunits',
+                                (21, 42), (70, 107), 'Celsius', 'Fahrenheit'),
+            }
+
+            value_var, unit_var, first, second, first_name, second_name = specs[check_type]
+            value, units = get(value_var), get(unit_var)
+
+            if value is None or units is None:
+                return
+
+            if units not in (1, 2):
+                return (
+                    f'{check_type.title()} has invalid unit code '
+                    f'({units:g}); expected 1 or 2.'
+                )
+
+            if units == 1:
+                current_range, other_range = first, second
+                current_name, other_name = first_name, second_name
+            else:
+                current_range, other_range = second, first
+                current_name, other_name = second_name, first_name
+
+            if current_range[0] <= value <= current_range[1]:
+                return
+
+            message = (
+                f'{check_type.title()} ({value:g}) is outside the '
+                f'{current_name} range '
+                f'({current_range[0]}–{current_range[1]}).'
+            )
+
+            if other_range[0] <= value <= other_range[1]:
+                return (
+                    message +
+                    f' Value falls within the {other_name} range; '
+                    'verify units.'
+                )
+
+            if check_type == 'height':
+                if 1.1 <= value <= 2.4:
+                    return message + ' Possible value entered in meters.'
+
+                if 3.5 <= value <= 7.9:
+                    return message + ' Possible value entered in feet.'
+
+            return (
+                message +
+                f' Value is outside both {first_name} '
+                f'and {second_name} ranges.'
+            )
+
+        # BMI
+        if check_type == 'bmi':
+            height = get('chrchs_height')
+            hu = get('chrchs_heightunits')
+            weight = get('chrchs_weight')
+            wu = get('chrchs_weightunits')
+            bmi = get('chrchs_bmi')
+
+            if any(x is None for x in (height, hu, weight, wu, bmi)):
+                return
+
+            if hu == 1 and 107 <= height <= 241:
+                height_m = height / 100
+            elif hu == 2 and 42 <= height <= 95:
+                height_m = height * 0.0254
+            else:
+                return
+
+            if wu == 1 and 29 <= weight <= 191:
+                weight_kg = weight
+            elif wu == 2 and 63 <= weight <= 420:
+                weight_kg = weight / 2.2046226218
+            else:
+                return
+
+            calculated_bmi = weight_kg / height_m**2
+
+            # Provisional threshold; not specified by data dictionary.
+            if abs(bmi - calculated_bmi) > 0.5:
+                return (
+                    f'BMI ({bmi:g}) differs from calculated BMI '
+                    f'({calculated_bmi:.2f}) by more than 0.5.'
+                )
+
+        # SYSTOLIC AND DIASTOLIC BLOOD PRESSURE
+        if check_type == 'blood_pressure':
+            systolic = get('chrchs_systolic')
+            diastolic = get('chrchs_diastolic')
+
+            if systolic is None or diastolic is None:
+                return
+
+            if systolic > diastolic:
+                return
+
+            if (
+                systolic < diastolic
+                and 40 < systolic < 110
+                and 70 < diastolic < 180
+            ):
+                return (
+                    f'Possible reversed blood pressure: '
+                    f'systolic={systolic:g}, '
+                    f'diastolic={diastolic:g}; verify entry.'
+                )
+
+            return (
+                f'Blood pressure inconsistency: systolic '
+                f'({systolic:g}) is not greater than '
+                f'diastolic ({diastolic:g}).'
+            )
+
 
     def height_weight_unit_checks(self):
         height_val = getattr(row, 'chrchs_height') 

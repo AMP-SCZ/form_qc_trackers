@@ -26,6 +26,10 @@ Run:
   python create_dashboard.py --export-html PATH  # write standalone HTML
   python create_dashboard.py --export-html-only PATH  # export and exit
 """
+
+import dropbox
+from main.utils.utils import Utils
+
 import argparse
 import json
 import os
@@ -1591,6 +1595,26 @@ def export_static_html(out_path='qc_dashboard.html', network='BOTH'):
         f'{end_ts.strftime("%b %d, %Y")}'
     )
 
+def upload_dashboard_to_dropbox(local_path):
+    utils = Utils()
+    dbx = utils.collect_dropbox_credentials()
+
+    remote_path = (
+        '/Automated Form QC Trackers/'
+        'PRESCIENT/combined/qc_dashboard.html'
+    )
+
+    print(f'[dashboard] uploading to Dropbox: {remote_path}')
+
+    with open(local_path, 'rb') as f:
+        dbx.files_upload(
+            f.read(),
+            remote_path,
+            mode=dropbox.files.WriteMode.overwrite
+        )
+
+    print(f'[dashboard] Dropbox updated: {remote_path}')
+
     def _subtitle(text):
         return f'<p class="card-subtitle">{text}</p>'
 
@@ -2152,8 +2176,16 @@ if __name__ == '__main__':
         refresh(force_refresh=True)
 
     if args.export_html_only:
-        out = export_static_html(args.export_html_only, args.export_network)
+        out = export_static_html(
+            args.export_html_only,
+            args.export_network
+        )
+
         print(f'[export] wrote {out.resolve()}')
+
+        if args.export_network.upper() == 'PRESCIENT':
+            upload_dashboard_to_dropbox(out)
+
         sys.exit(0)
 
     if args.export_html:

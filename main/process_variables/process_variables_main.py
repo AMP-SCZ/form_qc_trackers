@@ -84,5 +84,13 @@ class ProcessVariables():
         self.duplicate_finder = DuplicateFinder()
 
         range_definer = RangeDefiner()
-        self.utils.save_dependency_json(range_definer(), 'variable_ranges.json')
+        ranges = range_definer()
+        # Blood tube volumes are checked in fluid_checks.blood_vol_check
+        # (limit 2 mL); the data dictionary max of 1 would flag them twice.
+        import re as _re
+        blood_vol = _re.compile(r'chrblood_(wb|se|pl|bc)\d+vol$')
+        for network in ranges:
+            ranges[network] = {var: r for var, r in ranges[network].items()
+                               if not blood_vol.match(var)}
+        self.utils.save_dependency_json(ranges, 'variable_ranges.json')
         

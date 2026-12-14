@@ -56,6 +56,26 @@ DATE_REPORT_EXCLUDED_FORM_ALIASES = frozenset({
     'GCP-CBC with differential',
 })
 
+# Instruments whose interview date lives in a different REDCap variable at the
+# first visit (screening/baseline) than at follow-ups.  Comparing only exact
+# variable names never compares the first visit with the follow-ups, so a
+# misdated first visit is missed (ProNET SF20532 / MT28136 SOFAS, PRESCIENT
+# ME50111 GF-Role).  Every variable in a family is compared as one field; the
+# flag still names the two real variables.
+DATE_REPORT_VARIABLE_FAMILIES = {
+    'chrsofas_interview_date_fu': 'chrsofas_interview_date',
+    'chrgfrsfu_interview_date': 'chrgfrs_interview_date',
+    'chrgfssfu_interview_date': 'chrgfss_interview_date',
+    'chrcssrsfu_interview_date': 'chrcssrsb_interview_date',
+    'chrpsychs_fu_interview_date': 'chrpsychs_scr_interview_date',
+    'hcpsychs_fu_interview_date': 'chrpsychs_scr_interview_date',
+}
+
+
+def date_report_comparison_key(variable):
+    """Field key used to match a date with earlier visits' dates."""
+    return DATE_REPORT_VARIABLE_FAMILIES.get(variable, variable)
+
 
 def normalize_date_report_form(value):
     """Return a case/separator-insensitive exact form-name key."""
@@ -90,7 +110,7 @@ def _matches_redcap_code(value, codes):
         return False
 
 
-def is_form_marked_missing(row, form_info, network=''):
+def is_form_marked_missing(row, form_info, network='', missing_values=('',)):
     """Whether a form's explicit missing marker is selected on ``row``.
 
     Date Report filtering is deliberately narrower than the pipeline's
@@ -99,7 +119,8 @@ def is_form_marked_missing(row, form_info, network=''):
     button.  Here the requirement is specifically to ignore a populated date
     only when the form was *marked* missing.
 
-    PRESCIENT also represents missing forms with completion status 3/4.  The
+    PRESCIENT also represents missing forms with completion status 4, and
+    with status 3 when the form is also left unanswered (see below).  The
     completion field is optional here because an unscheduled form's date and
     missing button can be present without its ``*_complete_rpms`` column.
     """
@@ -122,9 +143,38 @@ def is_form_marked_missing(row, form_info, network=''):
         'end_of_12month_study_pe', 'checkin')
     completion_var = completion_var.replace(
         'end_of_12month_study_p', 'checkin')
-    return (hasattr(row, completion_var)
-            and _matches_redcap_code(
-                getattr(row, completion_var), (3, 4)))
+    if not hasattr(row, completion_var):
+        return False
+    status = getattr(row, completion_var)
+    if _matches_redcap_code(status, (4,)):
+        return True
+    if not _matches_redcap_code(status, (3,)):
+        return False
+    # Status 3 is not reliable on its own.  For PSYCHS it is the usual status
+    # of a COMPLETED form (PRESCIENT transfer5, follow-up PSYCHS with a date:
+    # 2,871 answered vs 1,157 empty with status 3).  Treating it as missing
+    # dropped real, misdated PSYCHS dates (BM97794 month2, GW00994 month24).
+    # So status 3 means missing only when the form's answers are mostly blank.
+    return not form_has_answers(row, form_info, missing_values)
+
+
+def form_has_answers(row, form_info, missing_values=('',)):
+    """Whether at least half of the form's non-branching items are answered.
+
+    Same threshold as Utils.check_if_missing uses for forms without a missing
+    button.  With no item list available, assume answered (fail open, so a
+    real date is still compared).
+    """
+    items = [var for var in form_info.get('non_branch_logic_vars', [])
+             if hasattr(row, var)]
+    if not items:
+        return True
+    blank = {str(value).strip() for value in missing_values} | {'', 'nan'}
+    answered = sum(
+        1 for var in items
+        if str(getattr(row, var)).strip() not in blank
+        and not _matches_redcap_code(getattr(row, var), (-3, -9, -99)))
+    return answered >= len(items) / 2
 
 
 def _parse_date_value(raw, missing_set):
@@ -295,6 +345,9 @@ def find_backward_visit_dates(subject_tp_dates, tp_order, current_tp,
             # the same, so old/incomplete dependencies fail closed.
             if not variable:
                 continue
+            # First-visit and follow-up versions of one instrument share a
+            # key (DATE_REPORT_VARIABLE_FAMILIES).
+            variable = date_report_comparison_key(variable)
             # On equal dates, choose the most recent prior timepoint and then
             # stable source metadata so shuffled input gives identical output.
             candidate_key = (
@@ -313,7 +366,8 @@ def find_backward_visit_dates(subject_tp_dates, tp_order, current_tp,
 
     results = []
     for observation in current:
-        prior_match = prior_max_by_variable.get(observation['variable'])
+        prior_match = prior_max_by_variable.get(
+            date_report_comparison_key(observation['variable']))
         if prior_match is None:
             continue
         prior_max = prior_match['observation']

@@ -5,7 +5,7 @@ pipeline adapter in :mod:`qc_types.cross_checks` promotes only rules listed in
 ``ENABLED_RULE_NUMBERS``; all other prototype rules retain an explicit audit
 disposition below for traceability.
 """
-
+from __future__ import annotations
 import re
 
 import pandas as pd

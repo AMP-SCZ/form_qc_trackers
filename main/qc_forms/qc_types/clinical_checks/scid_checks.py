@@ -17,6 +17,12 @@ class ScidChecks(FormCheck):
         super().__init__(timepoint, network, form_check_info)
         self.scid_diagnosis_dict = self.utils.load_dependency_json(
         'scid_diagnosis_vars.json')
+        self.approved_psychosis_flags = self.utils.load_dependency_json(
+        'approved_scid_psychosis_flags.json')
+        # Set to True when mania_not_fulfilled_check flags this row
+        # ("chrscid_d28 has to be 3 ..."), so the two overlapping d28 checks
+        # below do not flag the same problem again.
+        self._d28_must_be_3_flagged = False
         self.call_checks(row)
 
     def call_checks(self, row):
@@ -31,12 +37,14 @@ class ScidChecks(FormCheck):
         self.call_scid_diagnosis_check(row)
         #self.depressed_mood_check(row, [form], 
         #['chrscid_a27','chrscid_a28','chrscid_a48_1'],
-        #changed_output)   
+        #changed_output) 
+        # Manually reviewed and approved psychosis diagnosis QC cases
+        self.approved_psychosis_diagnosis_check(row, [form], changed_output)
         self.major_depressive_check(row, [form], 
         ['chrscid_a26_53','chrscid_a25','chrscid_a51'],
         changed_output)  
         self.mood_episode_check(row, [form], 
-        ['chrscid_a25','chrscid_a22','chrscid_a22_1'],
+        ['chrscid_a25','chrscid_a22','chrscid_a22_1','chrscid_a23','chrscid_a24'],
         changed_output)  
         self.mood_symptoms_check(row, [form], 
         ['chrscid_d1','chrscid_a25','chrscid_a51','chrscid_a70',
@@ -49,10 +57,13 @@ class ScidChecks(FormCheck):
         self.past_major_depressive_threshold_check(row, [form], 
         ['chrscid_a27','chrscid_a28','chrscid_a51'],
         changed_output)       
+        flags_before = len(self.final_output_list)
         self.mania_not_fulfilled_check(row, [form], 
         ['chrscid_d28','chrscid_a70','chrscid_a91','chrscid_a108',
         'chrscid_a129','chrscid_a138'],
         changed_output, bl_filtered_vars=['chrscid_d28'],filter_excl_vars=False)  
+        # Did it actually add a flag? (only then the other d28 checks skip)
+        self._d28_must_be_3_flagged = len(self.final_output_list) > flags_before
         self.chrscid_d28_more_advanced_check(row, [form],
          ['chrscid_a70','chrscid_a91','chrscid_a108',
         'chrscid_a138'],
@@ -61,7 +72,16 @@ class ScidChecks(FormCheck):
         self.major_depressive_episode_check(row, [form], 
         ['chrscid_d26','chrscid_a51','chrscid_a25',
         'chrscid_d3','chrscid_d9','chrscid_d11','chrscid_d23'],
-        changed_output, bl_filtered_vars=[],filter_excl_vars=False)  
+        changed_output, bl_filtered_vars=[],filter_excl_vars=False) 
+        #self.scid_module_ad_mismatch_check(row,[form],changed_output)
+        self.scid_module_ad_mismatch_check(
+            row,
+            [form],
+            ['chrscid_a25', 'chrscid_a51', 'chrscid_d28'],
+            changed_output,
+            bl_filtered_vars=[],
+            filter_excl_vars=False
+        )
         self.manic_episode_check(row, [form], 
         ['chrscid_a108','chrscid_a70','chrscid_d2'],
         changed_output, bl_filtered_vars=[],filter_excl_vars=False)
@@ -147,6 +167,10 @@ class ScidChecks(FormCheck):
         all_vars, changed_output_vals, bl_filtered_vars=[],
         filter_excl_vars=False
     ):
+        # Same d28 problem already flagged as "chrscid_d28 has to be 3 since
+        # no manic or hypomanic episode was fulfilled." -> don't flag twice.
+        if self._d28_must_be_3_flagged:
+            return
         var_list = ['chrscid_a54','chrscid_a92','chrscid_a132']
         if (all(getattr(row,var) in self.utils.all_dtype([1]) for var in var_list)
         and all(getattr(row,var) in self.utils.all_dtype([3])
@@ -175,7 +199,37 @@ class ScidChecks(FormCheck):
             for var in ['chrscid_d3','chrscid_d9','chrscid_d11','chrscid_d23'])):
                 if row.chrscid_d26 not in self.utils.all_dtype([3]):
                     return error_message
-            
+
+    @FormCheck.standard_qc_check_filter
+    def scid_module_ad_mismatch_check(
+        self, row, filtered_forms, all_vars,
+        changed_output_vals, bl_filtered_vars=[],
+        filter_excl_vars=False
+    ):
+        error_message = (
+            "Module A/Module D mismatch: "
+            f"chrscid_a25 = {row.chrscid_a25}, "
+            f"chrscid_a51 = {row.chrscid_a51}, "
+            f"chrscid_d28 = {row.chrscid_d28}. "
+            "Please review the Module A and Module D coding for consistency."
+        )
+
+        def below_3_or_nan(value):
+            if pd.isna(value) or value == "":
+                return True
+            try:
+                return float(value) < 3
+            except (TypeError, ValueError):
+                return False
+
+        if (
+            below_3_or_nan(row.chrscid_a25)
+            and below_3_or_nan(row.chrscid_a51)
+            and row.chrscid_d28 in self.utils.all_dtype([3])
+        ):
+            return error_message
+
+
     @FormCheck.standard_qc_check_filter 
     def manic_episode_check(self, row, filtered_forms,
         all_vars, changed_output_vals, bl_filtered_vars=[],
@@ -232,6 +286,10 @@ class ScidChecks(FormCheck):
         all_vars, changed_output_vals, bl_filtered_vars=[],
         filter_excl_vars=False
     ):  
+        # d28 = 1 with no episode at all is already flagged as
+        # "chrscid_d28 has to be 3 ..." -> don't flag twice.
+        if self._d28_must_be_3_flagged:
+            return
         for var in ['chrscid_a70','chrscid_a91','chrscid_a108',
         'chrscid_a138']:
             if getattr(row,var) in self.utils.all_dtype([3]):
@@ -313,6 +371,13 @@ class ScidChecks(FormCheck):
         all_vars, changed_output_vals, bl_filtered_vars=[],
         filter_excl_vars=False
     ):
+        # a25 = 3 only if a22, a23 and a24 are all 3 (SCID-5-RV A.4).
+        # If a23 (distress/impairment) or a24 (primary vs substance/medical)
+        # already rules out MDD, a25 should be 1, so a blank a25 is not
+        # a missing follow-up.
+        if (getattr(row, 'chrscid_a23', '') in self.utils.all_dtype([1, 2])
+                or getattr(row, 'chrscid_a24', '') in self.utils.all_dtype([1])):
+            return
         if (row.chrscid_a22 not in (self.utils.missing_code_list+['']) and
         row.chrscid_a22_1 not in (self.utils.missing_code_list+[''])):
             if (self.utils.can_be_float(row.chrscid_a22) and float(row.chrscid_a22) > 4 and
@@ -320,3 +385,42 @@ class ScidChecks(FormCheck):
             row.chrscid_a25 in (self.utils.missing_code_list+[''])):
                 return ('A. MOOD EPISODES: subject fulfills more than 4'
                 ' criteria of depression but further questions are not asked: start checking a22, a22_1, a25')
+
+
+
+    def approved_psychosis_diagnosis_check(
+        self,
+        row,
+        forms,
+        changed_output_vals
+    ):
+        """
+        Generate QC flags for subject-specific psychosis diagnosis errors
+        that were manually reviewed and approved for correction.
+        """
+
+        if self.timepoint != "baseline":
+            return
+
+        subject_id = str(row.subjectid).strip()
+
+        if subject_id not in self.approved_psychosis_flags:
+            return
+
+        case = self.approved_psychosis_flags[subject_id]
+
+        error_message = case.get("message", "")
+        affected_variables = case.get("affected_variables", [])
+
+        if not error_message or not affected_variables:
+            return
+
+        error_output = self.create_row_output(
+            row,
+            forms,
+            affected_variables,
+            error_message,
+            changed_output_vals
+        )
+
+        self.final_output_list.append(error_output)

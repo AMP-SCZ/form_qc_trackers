@@ -7,6 +7,7 @@ parent_dir = "/".join(os.path.realpath(__file__).split("/")[0:-2])
 sys.path.insert(1, parent_dir)
 
 from utils.utils import Utils
+from utils.db_loader import read_combined
 
 class DataMerger():
     def __init__(self):
@@ -39,7 +40,7 @@ class DataMerger():
         cols_to_keep = self.collect_vars_to_check()
         for network in ['PRONET','PRESCIENT']:
             for tp in tp_list:
-                combined_df = pd.read_csv(
+                combined_df = read_combined(
                 (f'{self.comb_csv_path}AMPSCZ-combined-redcap_'
                 f'{tp.replace("month","month_").replace("floating","floating_forms")}'
                 f'_{network.replace("PRONET","ProNET")}-day1to1.csv'),

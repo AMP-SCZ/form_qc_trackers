@@ -77,6 +77,31 @@ _ALL_PRONET_SITES = ["KC", "BI", "SD", "NL", "OR", "CA", "IR", "MU","YA", "HA",
 "MA", "PI", "PV", "MT", "SF", "NC",'NN','PA','WU',"LA",'GA','TE','CM','SL','SI','SH','UR','OH']
 _ALL_PRESCIENT_SITES = ['BM', 'CG', 'CP', 'GW', 'HK', 'JE', 'LS', 'ME', 'SG', 'ST']
 _ALL_SITES = {'PRONET': list(_ALL_PRONET_SITES), 'PRESCIENT': list(_ALL_PRESCIENT_SITES)}
+# The REDCap API metadata export (redcap_metadata.csv) and the manual data
+# dictionary download hold the same information under different column names.
+# The calculated-field translator expects the download names.
+_API_TO_DOWNLOAD_DICTIONARY_COLUMNS = {
+    'field_name': 'Variable / Field Name',
+    'form_name': 'Form Name',
+    'section_header': 'Section Header',
+    'field_type': 'Field Type',
+    'field_label': 'Field Label',
+    'select_choices_or_calculations': 'Choices, Calculations, OR Slider Labels',
+    'field_note': 'Field Note',
+    'text_validation_type_or_show_slider_number':
+        'Text Validation Type OR Show Slider Number',
+    'text_validation_min': 'Text Validation Min',
+    'text_validation_max': 'Text Validation Max',
+    'identifier': 'Identifier?',
+    'branching_logic': 'Branching Logic (Show field only if...)',
+    'required_field': 'Required Field?',
+    'custom_alignment': 'Custom Alignment',
+    'question_number': 'Question Number (surveys only)',
+    'matrix_group_name': 'Matrix Group Name',
+    'matrix_ranking': 'Matrix Ranking?',
+    'field_annotation': 'Field Annotation',
+}
+
 _SITE_FULL_NAME_TRANSLATIONS = {'BI': 'Beth Israel (Harvard) (BI)',
         'CA': 'Calgary, CA (CA)', 'CM': 'Cambridge (CM)', 'GA': 'Georgia (GA)',
         'HA': 'Hartford (Institute of Living) (HA)', 'IR': 'UC Irvine (IR)',
@@ -331,6 +356,45 @@ class Utils():
             keep_default_na=False)  # setting this to false preserves empty strings
 
         return data_dictionary_df
+
+    def read_calc_data_dictionary(self) -> pd.DataFrame:
+        """Read the live dictionary used by the calculated-field check.
+
+        Uses calc_field_checks.data_dictionary_path from config.json.
+        If that setting is empty, falls back to read_data_dictionary().
+        A configured path that does not exist is an error, because silently
+        using an old dictionary would produce wrong calculated-field flags.
+        """
+        calc_config = self.config_info.get('calc_field_checks', {})
+        path = str(calc_config.get('data_dictionary_path', '') or '').strip()
+
+        if not path:
+            dictionary_df = self.read_data_dictionary()
+            dictionary_df.attrs['dictionary_source'] = 'dependencies copy'
+            dictionary_df.attrs['dictionary_version'] = ''
+            return dictionary_df
+
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f'calc_field_checks.data_dictionary_path does not exist: {path}')
+
+        dictionary_df = pd.read_csv(path, dtype=str, keep_default_na=False)
+        if 'field_name' in dictionary_df.columns:
+            dictionary_df = dictionary_df.rename(
+                columns=_API_TO_DOWNLOAD_DICTIONARY_COLUMNS)
+
+        required = ['Variable / Field Name', 'Form Name', 'Field Type',
+                    'Field Label', 'Choices, Calculations, OR Slider Labels']
+        missing = [col for col in required if col not in dictionary_df.columns]
+        if missing:
+            raise ValueError(
+                f'Data dictionary {path} is missing column(s): {missing}')
+
+        modified = datetime.fromtimestamp(os.path.getmtime(path))
+        dictionary_df.attrs['dictionary_source'] = path
+        dictionary_df.attrs['dictionary_version'] = modified.strftime(
+            '%Y-%m-%d %H:%M')
+        return dictionary_df
     
     def can_be_float(self,value):
         try:
@@ -664,11 +728,22 @@ class Utils():
         self.check_if_after_date(curr_row, form, date_var) == False):                
             if not hasattr(curr_row, missing_var):
                 return False
-            # prescient missingness can also be indicated by the completion var
+            # prescient missingness can also be indicated by the completion
+            # var: 4 always; 3 only when the form is also mostly unanswered
+            # (3 is the usual status of a completed PSYCHS form).
             if (network == 'PRESCIENT' and
-                    hasattr(curr_row, compl_var) and
-                    getattr(curr_row, compl_var) in self.all_dtype([3,4])):
-                return True
+                    hasattr(curr_row, compl_var)):
+                compl = getattr(curr_row, compl_var)
+                if compl in self.all_dtype([4]):
+                    return True
+                if compl in self.all_dtype([3]):
+                    filled = sum(
+                        1 for var in non_bl_vars
+                        if hasattr(curr_row, var)
+                        and str(getattr(curr_row, var)).strip() not in
+                        {str(c) for c in self.missing_code_set} | {'', 'nan'})
+                    if filled < len(non_bl_vars) / 2:
+                        return True
             if getattr(curr_row, missing_var) not in self.all_dtype([1]):
                 return False
             else:

@@ -7,6 +7,7 @@ parent_dir = "/".join(os.path.realpath(__file__).split("/")[0:-2])
 sys.path.insert(1, parent_dir)
 
 from utils.utils import Utils
+from utils.db_loader import read_combined
 
 class CollectSubjectInfo():
     """
@@ -79,7 +80,7 @@ class CollectSubjectInfo():
         'chric_actigraphy','chric_passive','chrpharm_interview_date']
         _wanted = set(col_list)
         for network in self.utils.pipeline_networks:
-            combined_df = pd.read_csv(
+            combined_df = read_combined(
                 (f'{self.comb_csv_path}AMPSCZ-combined-redcap_'
                 f'{tp.replace("month","month_").replace("floating","floating_forms")}'
                 f'_{network.replace("PRONET","ProNET")}-day1to1.csv'),
@@ -115,7 +116,7 @@ class CollectSubjectInfo():
             'chrdemo_age_mos_hc', 'chrdemo_age_mos2',
             'chrdemo_sexassigned','chrdemo_interview_date']
             _wanted = set(col_list)
-            combined_df = pd.read_csv(
+            combined_df = read_combined(
                 (f'{self.comb_csv_path}AMPSCZ-combined-redcap_'
                 f'{tp.replace("month","month_").replace("floating","floating_forms")}'
                 f'_{network.replace("PRONET","ProNET")}-day1to1.csv'),
@@ -142,7 +143,7 @@ class CollectSubjectInfo():
             'chr_subject_eos','chrpharm_date_first','chrpharm_date_mod',
             'chrpharm_date_mod_2']
             _wanted = set(col_list)
-            combined_df = pd.read_csv(
+            combined_df = read_combined(
                 (f'{self.comb_csv_path}AMPSCZ-combined-redcap_'
                 f'{tp.replace("month","month_").replace("floating","floating_forms")}'
                 f'_{network.replace("PRONET","ProNET")}-day1to1.csv'),
@@ -199,7 +200,7 @@ class CollectSubjectInfo():
             )
             # roadmap #11: only subjectid + chrconv_conv are used.
             try:
-                combined_df = pd.read_csv(
+                combined_df = read_combined(
                     csv_path, keep_default_na=False,
                     usecols=lambda c: c in ('subjectid', 'chrconv_conv'))
             except FileNotFoundError:
@@ -276,7 +277,7 @@ class CollectSubjectInfo():
                     f'_{network.replace("PRONET","ProNET")}-day1to1.csv'
                 )
                 try:
-                    combined_df = pd.read_csv(
+                    combined_df = read_combined(
                         csv_path, keep_default_na=False,
                         usecols=lambda c: c in _wanted_criteria)
                 except FileNotFoundError:
@@ -378,7 +379,7 @@ class CollectSubjectInfo():
                     f'_{network.replace("PRONET","ProNET")}-day1to1.csv'
                 )
                 try:
-                    combined_df = pd.read_csv(
+                    combined_df = read_combined(
                         csv_path, keep_default_na=False,
                         usecols=lambda c: c in needed_cols)
                 except FileNotFoundError:

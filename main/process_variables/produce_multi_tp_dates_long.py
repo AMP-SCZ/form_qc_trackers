@@ -6,6 +6,7 @@ parent_dir = "/".join(os.path.realpath(__file__).split("/")[0:-2])
 sys.path.insert(1, parent_dir)
 
 from utils.utils import Utils
+from utils.db_loader import read_combined, combined_exists
 
 """
 Produce a long-format, date-only parquet companion to the existing
@@ -169,7 +170,7 @@ class MultiTPDatesLongFormatProducer:
         # Validate all expected per-tp CSVs exist BEFORE doing any
         # work. Failing partway through after writing a partial long
         # parquet would silently corrupt downstream comparisons.
-        missing = [p for _, p in csv_paths if not os.path.exists(p)]
+        missing = [p for _, p in csv_paths if not combined_exists(p)]
         if missing:
             raise FileNotFoundError(
                 f"FATAL: per-tp combined CSV(s) missing for "
@@ -282,7 +283,7 @@ class MultiTPDatesLongFormatProducer:
         distinct_vals = {v: set() for v in candidates}
 
         for _tp, path in csv_paths:
-            df = pd.read_csv(
+            df = read_combined(
                 path,
                 keep_default_na=False,
                 encoding='utf-8',
@@ -332,7 +333,7 @@ class MultiTPDatesLongFormatProducer:
             caller).
         """
         cols_filter = eligible | {'subjectid'}
-        df = pd.read_csv(
+        df = read_combined(
             path,
             keep_default_na=False,
             encoding='utf-8',

@@ -459,7 +459,7 @@ def main():
         )
         print("[measure] config.json: testing_enabled -> True "
               "(outputs under <output_path>/testing/, Dropbox uploads to "
-              "/Apps/Automated QC Trackers/refactoring_tests/)")
+              "/Automated Frorm QC Trackers/refactoring_tests/)")
 
     from main.utils.utils import Utils
 

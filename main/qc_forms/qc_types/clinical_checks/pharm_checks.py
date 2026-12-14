@@ -122,6 +122,9 @@ class PharmChecks(FormCheck):
             # chrap_var -> medication name, parsed from data-dictionary Field
             # Labels. _load_chrap_med_names has its own class-level cache.
             self._chrap_to_med_name = self._load_chrap_med_names(self.utils)
+            self.approved_antipsychotic_entry_flags = self.utils.load_dependency_json(
+                "approved_antipsychotic_entry_flags.json"
+            )
 
         self.call_checks(row)
 
@@ -200,6 +203,7 @@ class PharmChecks(FormCheck):
             self.check_ap_pharm_mismatch(
                 row, forms=["lifetime_ap_exposure_screen"] + past_forms
             )
+            self.check_approved_antipsychotic_entry_error(row)
 
     def __call__(self):
         return self.final_output_list
@@ -317,7 +321,7 @@ class PharmChecks(FormCheck):
                 f"Latest modification date ({latest_mod_var} = {latest_mod_dt.strftime('%Y-%m-%d')}) "
                 f"is before the latest assessment date "
                 f"({latest_assessment_form} at {latest_assessment_tp} = {latest_assessment_dt.strftime('%Y-%m-%d')}). "
-                "Please update the pharmaceutical treatment modification date to reflect the most recent assessment.",
+                "Please review the pharmaceutical treatment modification date.",
                 reports=network_reports,
             )
 
@@ -670,6 +674,7 @@ class PharmChecks(FormCheck):
                             f"end date is recorded ({offset_var} = {self._date_to_str(offset_val)}) rather than "
                             "the ongoing code (1901-01-01). Please reconcile the ongoing/intermittent flag "
                             "with the offset date.",
+                            reports = ["Secondary Report"],
                         )
 
     def check_current_med_not_before_past_form(self, row, forms=None):
@@ -1395,3 +1400,38 @@ class PharmChecks(FormCheck):
             if hasattr(row, var) and not self._is_missing_val(getattr(row, var)):
                 provided.append(var)
         return provided
+
+    def check_approved_antipsychotic_entry_error(self, row):
+        """
+        Add manually reviewed and approved Resource Use Log /
+        pharmaceutical treatment inconsistency flags.
+        """
+
+        subject_id = str(row.subjectid).strip()
+
+        if subject_id not in self.approved_antipsychotic_entry_flags:
+            return
+
+        case = self.approved_antipsychotic_entry_flags[subject_id]
+
+        error_message = case.get("message", "")
+        affected_variables = case.get("affected_variables", [])
+
+        if not error_message or not affected_variables:
+            return
+
+        error_output = self.create_row_output(
+            row,
+            ["resource_use_log"],
+            affected_variables,
+            error_message,
+            {
+                "reports": [
+                    "Main Report",
+                    "Non Team Forms"
+                ],
+                "priority_item": True
+            }
+        )
+
+        self.final_output_list.append(error_output)

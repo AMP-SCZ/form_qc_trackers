@@ -1,12 +1,12 @@
 {
   "paths": {
     "combined_csv_path": "/data/predict1/data_from_nda/formsdb/generated_outputs/combined/PROTECTED/",
-    "dependencies_path": "/home/ob001/refactored_qc/dependencies/",
-    "error_log_path": "/home/ob001/refactored_qc/error_logs/",
-    "output_path": "/home/ob001/output/",
+    "dependencies_path": "/data/predict1/formqc/dependencies/",
+    "error_log_path": "/home/ks2243/refactored_qc/error_logs/",
+    "output_path": "/home/ks2243/formqc_stagingv2/",
     "prescient_raw_csv_path": "/data/predict1/data_from_nda/Prescient/PHOENIX/PROTECTED/"
   },
-  "testing_enabled": "False",
+  "testing_enabled": "True",
   "withdrawn_enabled": true,
   "recruited_only": false,
   "longitudinal_anomaly": {
@@ -40,8 +40,14 @@
     "data_dictionary_path": ""
   },
   "pipeline_networks": [
-    "PRESCIENT"
+    "PRESCIENT","PRONET"
   ],
+  "calc_field_checks": {
+    "enabled": true,
+    "report_name": "Calculated Fields",
+    "data_dictionary_path": "/data/predict1/data_from_nda/Pronet/PHOENIX/GENERAL/redcap_metadata.csv"
+  },
+  
   "discovery": {
     "copy_forward": {
       "enabled": true,

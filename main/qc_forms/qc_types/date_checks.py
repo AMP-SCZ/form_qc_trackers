@@ -90,7 +90,8 @@ class DateChecks(FormCheck):
             # infer missingness from otherwise sparse forms: only an explicit
             # form marker (or PRESCIENT completion status 3/4) qualifies.
             form_info = self.important_form_vars.get(form, {})
-            if is_form_marked_missing(row, form_info, self.network):
+            if is_form_marked_missing(row, form_info, self.network,
+                                      missing_values):
                 continue
             current_observations.append({
                 'date': getattr(row, variable),

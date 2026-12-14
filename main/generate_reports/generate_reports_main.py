@@ -10,6 +10,7 @@ from main.utils.utils import Utils
 from main.generate_reports.create_trackers import CreateTrackers
 from main.generate_reports.calculate_resolved_errors import CalculateResolvedErrors
 from utils.utils import Utils
+from main.generate_reports.apply_web_reviews import apply_to_pipeline
 
 class GenerateReports():
 
@@ -87,5 +88,9 @@ class GenerateReports():
 
     def run_script(self):
         self.calc_resolved.run_script()
+        # NEW: copy site explanations, network comments and
+        # "Manually resolved" ticks from the review website into the
+        # master record, so the trackers below include them.
+        apply_to_pipeline(self.calc_resolved)
         self.create_trackers.run_script()
 

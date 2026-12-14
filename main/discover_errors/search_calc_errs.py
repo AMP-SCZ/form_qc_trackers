@@ -26,7 +26,7 @@ class CalcQCer:
         self.important_form_vars = self.utils.load_dependency_json(
         'important_form_vars.json')
         self.all_data_path = calculation_config.get(
-            "raw_extract_path", os.path.join(self.depend_path, "all_recalcs_combined.csv"))
+            "raw_extract_path", os.path.join(self.depend_path, "all_recalcs_combined.csv")) # change to the actual exported csv file 
         self.all_data_df = pd.read_csv(
         self.all_data_path,
         keep_default_na = False)

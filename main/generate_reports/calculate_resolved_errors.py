@@ -46,6 +46,7 @@ class CalculateResolvedErrors():
     PROPOSED_CHECKS_REPORT_NAME = 'Proposed Checks'
     MEDICATION_FLAGS_REPORT_NAME = 'Medication Flags'
     CONVERSION_REPORT_NAME = 'Conversion Report'
+    ADDITIONAL_CHECKS_REPORT_NAME = "Additional QC Checks"
     # Empty cells in historical workbooks are ambiguous: they can mean either
     # "the reviewer did not edit this field" or "clear the saved value".  Keep
     # blanks as no-ops and provide one explicit, case-insensitive command for
@@ -71,9 +72,9 @@ class CalculateResolvedErrors():
         self.output_path = self.config_info['paths']['output_path']
         if self.config_info["testing_enabled"] == "True":
             self.output_path += "testing/"
-            self.dropbox_path = f'/Apps/Automated QC Trackers/refactoring_tests/'
+            self.dropbox_path = f'/Automated Form QC Trackers/refactoring_tests/'
         else:
-            self.dropbox_path = f'/Apps/Automated QC Trackers/'
+            self.dropbox_path = f'/Automated Form QC Trackers/'
 
         self.out_paths = {}
         for path_pref in ['old','new','current']:
@@ -374,12 +375,28 @@ class CalculateResolvedErrors():
             if self.check_dbx_file_exists(dbx, combined_output):
                 _, data = download_workbook(dbx, combined_output)
                 authoritative_reports = [
-                    'Main Report', 'Non Team Forms', self.CONVERSION_REPORT_NAME,
-                    self.DATE_REPORT_NAME]
+                    'Main Report',
+                    'Non Team Forms',
+                    self.CONVERSION_REPORT_NAME,
+                    self.DATE_REPORT_NAME,
+                    self.ADDITIONAL_CHECKS_REPORT_NAME,
+                ]
                 current_df = self.read_dropbox_data(
                     current_df, combined_cols, ['manually_resolved', 'comments'],
                     combined_output, dbx, network, ['Main Report'],
                     preloaded_data=data)
+
+                if network == "PRESCIENT":
+                    current_df = self.read_dropbox_data(
+                        current_df,
+                        combined_cols,
+                        ['manually_resolved', 'comments'],
+                        combined_output,
+                        dbx,
+                        network,
+                        [self.ADDITIONAL_CHECKS_REPORT_NAME],
+                        preloaded_data=data,
+                    )
                 # Date has its own reviewer surface for both networks. Read
                 # network comments and manual resolutions explicitly; the
                 # generic pass below cannot override these Date-owned fields.

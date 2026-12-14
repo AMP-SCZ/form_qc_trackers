@@ -1,3 +1,4 @@
+import html
 import pandas as pd
 import re
 import os, sys
@@ -336,6 +337,27 @@ class CollectMiscVariables():
     
         return module_c_vars
 
+    @staticmethod
+    def clean_label(label):
+        """
+        Turns a REDCap field label into plain text.
+
+        HTML tags (<br>, <span ...>, ...) and line breaks become a SPACE,
+        not nothing, so words on either side stay apart:
+            'Hallucinogens<span ...><br>ex: LSD'  -> 'Hallucinogens ex: LSD'
+            'Inclusion/Exclusion'                 -> 'Inclusion/Exclusion'
+        (Before, tags and '/' were deleted, giving 'Hallucinogensex' and
+        'InclusionExclusion'.)
+        """
+        text = str(label)
+        text = re.sub(r'<.*?>', ' ', text)          # HTML tags -> space
+        text = html.unescape(text)                  # &nbsp; &amp; ... -> text
+        for char in ['<', '>', '\n', '\r', '\t', '\xa0']:
+            text = text.replace(char, ' ')
+        text = text.replace('\u00c2', '')           # stray encoding character
+        text = re.sub(r'\s+', ' ', text).strip()    # one space between words
+        return text
+
     def create_variable_translations(self):
         """
         Removes some unwanted characters from
@@ -357,14 +379,7 @@ class CollectMiscVariables():
         
         for row in filtered_data_dict.itertuples():
             if str(row.field_label) != '':
-                pattern = r'<.*?>'
-                replacement_text = ''
-                translation = row.field_label
-                translation = re.sub(pattern,\
-                replacement_text, translation)
-                for char in ['<','>','/','\n','Â']:
-                    translation =\
-                    translation.replace(char,'')
+                translation = self.clean_label(row.field_label)
                 var_translations[
                 row.var] = row.var + ' = ' +  translation
             else:

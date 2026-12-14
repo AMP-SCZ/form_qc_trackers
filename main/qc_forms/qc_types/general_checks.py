@@ -10,7 +10,7 @@ sys.path.insert(1, parent_dir)
 from utils.utils import Utils
 from qc_forms.form_check import FormCheck
 from utils.branching_logic_eval import evaluate_branching_logic
-from analyze_flags.canonicalize import escape_specific_flag_value
+from analyze_flags.qc_dashboard.canonicalize import escape_specific_flag_value
 import re
 
 class GeneralChecks(FormCheck):  
@@ -79,6 +79,8 @@ class GeneralChecks(FormCheck):
                 if form in self._PRIORITY_BLANK_FORMS:
                     output_changes["priority_item"] = True
                 form_passes_filter = self.standard_form_filter(row, form)
+                if self.form_only_admin_filled(row, form):
+                    continue
                 for var in blank_check_forms[form]:
                     # pharm variables are blank-checked even when the form
                     # is incomplete or marked missing
@@ -89,6 +91,10 @@ class GeneralChecks(FormCheck):
                         continue
                     self.check_if_blank(row, [form], [var],
                     output_changes,[var])
+
+    # only_admin_fields_filled() now lives in FormCheck (form_check.py), so
+    # every check (blank, missing code, SCID and other clinical checks)
+    # skips forms where only admin fields are filled.
 
     def check_missing_code_values(self, row):
         #TODO:optimize performance of this part

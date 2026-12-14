@@ -81,7 +81,7 @@ class BlankFlagExtractor:
     # PRONET's V2 tracker still lives under refactoring_tests/ — it has
     # not been promoted to the production path yet. Its pre-V2 tracker
     # (and both PRESCIENT trackers) are at the production base.
-    PRONET_V2_BASE_OVERRIDE = '/Apps/Automated QC Trackers/refactoring_tests/'
+    PRONET_V2_BASE_OVERRIDE = '/Automated Form QC Trackers/refactoring_tests/'
 
     def __init__(self, compare_to_current=True):
         self.utils = Utils()
@@ -90,9 +90,9 @@ class BlankFlagExtractor:
             self.config_info = json.load(file)
         self.output_path = pipeline_output_path_from_config(self.config_info)
         if self.config_info["testing_enabled"] == "True":
-            self.dropbox_path = '/Apps/Automated QC Trackers/refactoring_tests/'
+            self.dropbox_path = '/Automated Form QC Trackers/refactoring_tests/'
         else:
-            self.dropbox_path = '/Apps/Automated QC Trackers/'
+            self.dropbox_path = '/Automated Form QC Trackers/'
         self.comb_csv_path = self.config_info['paths']['combined_csv_path']
         self.analyze_flags_dir = ensure_analyze_flags_artifact_dir(self.output_path)
         self.compare_to_current = compare_to_current

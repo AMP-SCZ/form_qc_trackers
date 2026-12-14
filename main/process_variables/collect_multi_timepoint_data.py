@@ -8,6 +8,7 @@ parent_dir = "/".join(os.path.realpath(__file__).split("/")[0:-2])
 sys.path.insert(1, parent_dir)
 
 from utils.utils import Utils
+from utils.db_loader import read_combined
 from qc_types.date_check_logic import (
     is_form_marked_missing,
     is_date_report_excluded_form,
@@ -242,7 +243,7 @@ class MultiTPDataCollector():
         for network in self.utils.pipeline_networks:
             multi_tp_df = pd.DataFrame()
             for tp in tp_list:
-                combined_df =pd.read_csv(
+                combined_df =read_combined(
                 (f'{self.comb_csv_path}AMPSCZ-combined-redcap_'
                 f'{tp.replace("month","month_").replace("floating","floating_forms")}_{network.replace("PRONET","ProNET")}-day1to1.csv'),
                 keep_default_na = False)
@@ -351,7 +352,8 @@ class MultiTPDataCollector():
                 # extrema remain the legacy Pharm/SOP contract.
                 #
                 form_info = self.important_form_vars.get(form, {})
-                if is_form_marked_missing(row, form_info, network):
+                if is_form_marked_missing(row, form_info, network,
+                                          missing_values):
                     continue
                 int_date_str, int_date_datetime = parsed
 
@@ -498,7 +500,7 @@ class MultiTPDataCollector():
         network : str
             current network (Pronet or Prescient) 
         """
-        baseln_df = pd.read_csv(
+        baseln_df = read_combined(
                 (f'{self.comb_csv_path}AMPSCZ-combined-redcap_'
                 f'baseline_{network.replace("PRONET","ProNET")}-day1to1.csv'),
                 keep_default_na = False)
@@ -506,7 +508,7 @@ class MultiTPDataCollector():
         preserved_cols.append('subjectid')
         baseln_df = baseln_df[preserved_cols] 
 
-        month2_df = pd.read_csv(
+        month2_df = read_combined(
                 (f'{self.comb_csv_path}AMPSCZ-combined-redcap_'
                 f'month_2_{network.replace("PRONET","ProNET")}-day1to1.csv'),
                 keep_default_na = False)
@@ -668,13 +670,3 @@ class MultiTPDataCollector():
                     self.variable_type_distributions[var]['string'] +=1
                 else:
                     self.variable_type_distributions[var]['other'] +=1
-
-
-
-
-
-
-
-
-
-

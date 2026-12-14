@@ -1,2 +1,24 @@
 __pycache__/
 *.pyc
+
+# Data and generated outputs (may contain participant-level data)
+*.csv
+*.xlsx
+*.xls
+*.html
+*.parquet
+*.pkl
+
+# Dashboard caches and logs
+.history_cache/
+cache/
+*.log
+
+# Backups and editor leftovers
+*.bak
+*.before_scid_wording
+*.swp
+
+# Python environments
+formqc_env/
+formqc_env2/

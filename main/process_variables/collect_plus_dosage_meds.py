@@ -8,6 +8,7 @@ parent_dir = "/".join(os.path.realpath(__file__).split("/")[0:-2])
 sys.path.insert(1, parent_dir)
 
 from utils.utils import Utils
+from utils.db_loader import read_combined
 
 class PlusDosageMedCollector():
     """
@@ -124,7 +125,7 @@ class PlusDosageMedCollector():
                 # the default parser would read a value like '+10' as
                 # the number 10 and drop the '+' before it can be seen.
                 try:
-                    combined_df = pd.read_csv(
+                    combined_df = read_combined(
                         csv_path, keep_default_na=False, dtype=str,
                         usecols=lambda c: (
                             self.dosage_var_format.match(c) is not None

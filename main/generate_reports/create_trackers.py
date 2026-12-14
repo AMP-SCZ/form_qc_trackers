@@ -47,6 +47,28 @@ class CreateTrackers():
     CROSS_CHECK_REPORT_NAME = 'Cross Checks'
     PROPOSED_CHECKS_REPORT_NAME = 'Proposed Checks'
     MEDICATION_FLAGS_REPORT_NAME = 'Medication Flags'
+    # Calculated-field flags (qc_types/calc_field_checks.py). The tab name
+    # comes from config.json calc_field_checks.report_name; this is the
+    # default. Shown only in the network combined trackers (not site files).
+    CALC_FIELDS_REPORT_NAME = 'Calculated Fields'
+    # Extra columns shown only on the Calculated Fields tab, in this order,
+    # right after "Translations". One tracker row can hold several flags of
+    # the same form, so each value is prefixed with its variable.
+    CALC_COLUMNS = {
+        'calc_message': 'Details',
+        'calc_stored_value': 'Stored Value',
+        'calc_expected_value': 'Expected Value',
+        'calc_mismatch_type': 'Mismatch Type',
+        'calc_likely_cause': 'Likely Cause',
+        'calc_action': 'Action',
+        'calc_inputs': 'Inputs Used',
+        'calc_readable_formula': 'Formula (readable)',
+        'calc_formula': 'REDCap Formula',
+        'calc_notes': 'Notes',
+        'calc_dictionary_version': 'Dictionary Version',
+    }
+    # Columns whose text already names the variable.
+    CALC_COLUMNS_NAMING_VARIABLE = frozenset({'calc_message'})
     PROPOSED_EVIDENCE_LABEL = 'Variables & values v3:'
     TRACKER_FILENAME_SUFFIX = '_Output_V2.xlsx'
     # Date findings have a dedicated reviewer tab in the deployed V2 files.
@@ -54,13 +76,27 @@ class CreateTrackers():
     EXCLUDED_REPORT_NAMES = frozenset({
         CROSS_CHECK_REPORT_NAME, PROPOSED_CHECKS_REPORT_NAME,
         MEDICATION_FLAGS_REPORT_NAME})
-    ALWAYS_PRESENT_REPORTS = frozenset({DATE_REPORT_NAME})
+    ALWAYS_PRESENT_REPORTS = frozenset({DATE_REPORT_NAME, 'Additional QC Checks',})
     KNOWN_REPORT_TABS = frozenset({
         'Main Report', 'Secondary Report', 'Non Team Forms',
         'Missingness Report', 'Conversion Report', 'Incomplete Forms',
         'Scid Report', 'Cognition Report', 'Digital Report',
-        'Blood Report', 'Fluids Report', 'MRI Report', 'EEG Report',
+        'Blood Report', 'Fluids Report', 'MRI Report', 'EEG Report','Additional QC Checks',
         DATE_REPORT_NAME})
+    MELBOURNE_REPORT_ORDER = [
+        'Main Report',
+        'Date Report',
+        'Non Team Forms',
+        'Conversion Report',
+        'Blood Report',
+        'Cognition Report',
+        'Scid Report',
+        'MRI Report',
+        'EEG Report',
+        'Digital Report',
+        'Fluids Report',
+    ]
+    MELBOURNE_SITE_REPORTS = frozenset(MELBOURNE_REPORT_ORDER)
 
     @staticmethod
     def _routed_row_mask(df):
@@ -251,9 +287,9 @@ class CreateTrackers():
         self.output_path = self.config_info['paths']['output_path']
         if self.config_info["testing_enabled"] == "True":
             self.output_path += "testing/"
-            self.dropbox_path = f'/Apps/Automated QC Trackers/refactoring_tests/'
+            self.dropbox_path = f'/Automated Form QC Trackers/refactoring_tests/'
         else:
-            self.dropbox_path = f'/Apps/Automated QC Trackers/'
+            self.dropbox_path = f'/Automated Form QC Trackers/'
         self.all_reports = ['Main Report', 'Secondary Report', self.DATE_REPORT_NAME]
         self.site_reports = ['Main Report', self.DATE_REPORT_NAME]
         self.all_report_df = {}
@@ -277,6 +313,12 @@ class CreateTrackers():
         self.thin_border = Border(left=Side(style='thin'), right=Side(style='thin'),
         top=Side(style='thin'),bottom=Side(style='thin'))
         self.formatted_column_names = formatted_col_names
+        self.CALC_FIELDS_REPORT_NAME = str(
+            (self.config_info.get('calc_field_checks') or {}).get(
+                'report_name', self.CALC_FIELDS_REPORT_NAME))
+        # Lets blank_stale_sheets clear the tab when a run has no flags.
+        self.KNOWN_REPORT_TABS = (
+            self.KNOWN_REPORT_TABS | {self.CALC_FIELDS_REPORT_NAME})
         self.melbourne_ras = self.utils.load_dependency_json('melbourne_ra_subs.json')
 
         self.master = pd.DataFrame()
@@ -353,7 +395,37 @@ class CreateTrackers():
         if (report == self.CROSS_CHECK_REPORT_NAME
                 and 'Check ID' not in report_columns):
             report_columns.append('Check ID')
+        if report == self.CALC_FIELDS_REPORT_NAME:
+            report_columns = list(
+                self._calc_column_names(network).values())
         return pd.DataFrame(columns=report_columns)
+
+    def _calc_column_names(self, network):
+        """Shared columns with the calc columns inserted after
+        Translations (or at the end if Translations is absent)."""
+        base = self.formatted_column_names[network]["combined"]
+        names = {}
+        for key, value in base.items():
+            names[key] = value
+            if key == 'var_translations':
+                names.update(self.CALC_COLUMNS)
+        for key, value in self.CALC_COLUMNS.items():
+            names.setdefault(key, value)
+        return names
+
+    def merge_calc_translations(self, values):
+        """Translations of several calc flags in one row, each listed once
+        (flags on the same form often share inputs)."""
+        items = []
+        for value in values:
+            items.extend(item.strip() for item in str(value).split(' | '))
+        return ' | '.join(item for item in dict.fromkeys(items) if item)
+
+    def merge_calc_rows(self, values):
+        """Join the details of several flags in one tracker row."""
+        unique_values = [value for value in dict.fromkeys(
+            str(value) for value in values) if value.strip()]
+        return '\n\n'.join(unique_values)
 
     def blank_stale_sheets(self):
         """Clear stale pipeline-owned tabs in workbooks regenerated this run."""
@@ -406,11 +478,23 @@ class CreateTrackers():
                 site = site_abr
             # Date findings are available to each site's reviewers, including
             # Melbourne and its RA workbooks; other report routing is unchanged.
-            allowed_reports = (
-                {'Non Team Forms', self.DATE_REPORT_NAME} if site_abr == 'ME'
-                else {'Main Report', self.DATE_REPORT_NAME})
+            #changed
+            # allowed_reports = (
+            #     {'Non Team Forms', self.DATE_REPORT_NAME} if site_abr == 'ME'
+            #     else {'Main Report', self.DATE_REPORT_NAME})
+            # if report not in allowed_reports:
+            #     continue #changed
+            if site_abr == 'ME':
+                allowed_reports = self.MELBOURNE_SITE_REPORTS
+            else:
+                allowed_reports = {
+                    'Main Report',
+                     self.DATE_REPORT_NAME,
+                }
+
             if report not in allowed_reports:
                 continue
+
             if site_abr == 'ME':
                 self.loop_ras(network, site, report, report_df)
             site_path = f'{self.dropbox_output_path}{network}/{site}/'
@@ -504,6 +588,21 @@ class CreateTrackers():
         worksheet = workbook[report]
         worksheet = self.change_excel_colors(worksheet)
         worksheet = self.change_excel_column_sizes(worksheet)
+        if report == self.CALC_FIELDS_REPORT_NAME:
+            calc_widths = {
+                'Flags': 45, 'Translations': 40, 'Details': 60,
+                'Stored Value': 18, 'Expected Value': 18,
+                'Mismatch Type': 30, 'Likely Cause': 45, 'Action': 45,
+                'Inputs Used': 55, 'Formula (readable)': 60,
+                'REDCap Formula': 50, 'Notes': 35, 'Dictionary Version': 18}
+            for header, width in calc_widths.items():
+                column = self.find_col_letter(worksheet, header)
+                if column is None:
+                    continue
+                worksheet.column_dimensions[column].width = width
+                for cell in worksheet[column][1:]:
+                    cell.alignment = Alignment(
+                        wrap_text=True, vertical='top')
         if report == self.PROPOSED_CHECKS_REPORT_NAME:
             flags_col = self.find_col_letter(worksheet, 'Flags')
             if flags_col is not None:
@@ -545,8 +644,37 @@ class CreateTrackers():
                     pass
             raise
 
+        if filename in {
+            'PRESCIENT_ME_Output_V2.xlsx',
+            'PRESCIENT_Melbourne_Output_V2.xlsx',
+        }:
+            self.reorder_melbourne_sheets(full_path)
+        
+
         #if not os.path.exists(folder + filename):
         #df.to_excel(folder + filename, sheet_name = report, index = False)
+
+    def reorder_melbourne_sheets(self, full_path):
+        if not os.path.exists(full_path):
+            return
+
+        workbook = load_workbook(full_path)
+
+        ordered_sheets = []
+
+        # Melbourne sheets first, in the exact required order
+        for sheet_name in self.MELBOURNE_REPORT_ORDER:
+            if sheet_name in workbook.sheetnames:
+                ordered_sheets.append(workbook[sheet_name])
+
+        # Keep any other existing sheets afterward
+        for sheet_name in workbook.sheetnames:
+            if sheet_name not in self.MELBOURNE_REPORT_ORDER:
+                ordered_sheets.append(workbook[sheet_name])
+
+        workbook._sheets = ordered_sheets
+        workbook.save(full_path)
+        workbook.close()
 
     def change_excel_colors(self, worksheet):
         # Build the {column_index: header_value} map ONCE per worksheet.
@@ -719,8 +847,35 @@ class CreateTrackers():
                     evidence.eq(''),
                     messages + '\n' + self.PROPOSED_EVIDENCE_LABEL + ' '
                     + evidence))
+        is_calc_frame = (
+            'reports' in raw_df.columns
+            and not raw_df.empty
+            and raw_df['reports'].map(
+                lambda value: self.CALC_FIELDS_REPORT_NAME
+                in str(value).split(' | ')).all())
+        if is_calc_frame:
+            columns_names = self._calc_column_names(network)
+            variable = raw_df['displayed_variable'].fillna('').astype(str)
+            calc_updates = {}
+            for col in self.CALC_COLUMNS:
+                values = (raw_df[col].fillna('').astype(str)
+                          if col in raw_df.columns
+                          else pd.Series('', index=raw_df.index))
+                if col not in self.CALC_COLUMNS_NAMING_VARIABLE:
+                    values = (variable + ': ' + values).where(
+                        values.str.strip().ne(''), '')
+                calc_updates[col] = values
+            raw_df = raw_df.assign(**calc_updates)
         columns_to_match = ['subject','displayed_timepoint','displayed_form',
                             'currently_resolved','manually_resolved']
+        # Flags with different comments get their own row, the same way
+        # "Manually resolved" already works, so a comment saved on the
+        # review website stays with its own flag.
+        for comment_col in ('comments', 'site_comments'):
+            if comment_col in raw_df.columns:
+                raw_df = raw_df.assign(**{
+                    comment_col: raw_df[comment_col].fillna('').astype(str)})
+                columns_to_match.append(comment_col)
         # Legacy CSV/Parquet history can contain either booleans or their
         # string forms. `== True` misses the string `'True'` form, so match the
         # truthy pattern used by resolved-state reconciliation as well.
@@ -740,6 +895,10 @@ class CreateTrackers():
             agg_args[splt_col] = self.merge_rows
         if is_cross_checks_frame:
             agg_args['check_id'] = self.merge_rows
+        if is_calc_frame:
+            for col in self.CALC_COLUMNS:
+                agg_args[col] = self.merge_calc_rows
+            agg_args['var_translations'] = self.merge_calc_translations
         agg_args['time_since_last_detection'] = 'max'
         agg_args['priority_item'] = self.first_true
         #merged_df = raw_df.groupby(columns_to_match).agg(self.merge_rows).reset_index()
