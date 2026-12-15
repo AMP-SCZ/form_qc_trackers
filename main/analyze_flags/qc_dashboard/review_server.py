@@ -104,6 +104,8 @@ LOCK_FILE = DATA_DIR / "server.lock"
 def dependencies_folder():
     """The pipeline's dependencies folder (paths.dependencies_path in
     config.json), the same place qc_db_uri.txt is kept."""
+    if len(HERE.parents) < 3:          # not inside the project (e.g. on the VM)
+        return None
     project_root = HERE.parents[2]          # folder with config.json
     try:
         with open(project_root / "config.json", encoding="utf-8") as f:
@@ -630,6 +632,38 @@ def clear_flag(flag_key: str, request: DecisionRequest, http: Request):
     )
 
 
+
+# ==============================================
+# SERVED UNDER A PATH (e.g. https://host/formqc/)
+# ==============================================
+# If the web server in front passes the path on unchanged, remove it
+# here so the app still sees "/" and "/api/...". Set
+# FORMQC_BASE_PATH=/formqc to turn this on; empty = off (as on pnl).
+
+BASE_PATH = os.environ.get("FORMQC_BASE_PATH", "").rstrip("/")
+
+
+class StripBasePath:
+    def __init__(self, inner, prefix):
+        self.inner = inner
+        self.prefix = prefix
+
+    async def __call__(self, scope, receive, send):
+        if self.prefix and scope["type"] == "http":
+            path = scope.get("path", "")
+            if path == self.prefix:
+                # "/formqc" -> "/formqc/" so the page's own links work
+                await send({"type": "http.response.start", "status": 308,
+                            "headers": [(b"location", (self.prefix + "/").encode())]})
+                await send({"type": "http.response.body", "body": b""})
+                return
+            if path.startswith(self.prefix + "/"):
+                new_path = path[len(self.prefix):]
+                scope = dict(scope, path=new_path,
+                             raw_path=new_path.encode(),
+                             root_path=scope.get("root_path", "") + self.prefix)
+        await self.inner(scope, receive, send)
+
 # ==============================================
 # START THE SERVER
 # ==============================================
@@ -647,4 +681,4 @@ if __name__ == "__main__":
               "(reachable on the network; login required).")
     print("Login:          " + (f"ON ({LOGIN_FILE})" if LOGIN else "off"))
 
-    uvicorn.run(app, host=HOST, port=PORT)
+    uvicorn.run(StripBasePath(app, BASE_PATH), host=HOST, port=PORT)
