@@ -9,6 +9,7 @@ Group=bwh-predict-g
 WorkingDirectory=/opt/form_qc_trackers
 ExecStartPre=/bin/sleep 30
 ExecStart=/opt/form_qc_trackers/start_server.sh
+ExecStop=/bin/kill -s TERM $MAINPID
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60
