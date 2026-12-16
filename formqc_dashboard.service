@@ -1,0 +1,17 @@
+[Unit]
+Description=FormQC dashboard (review server) production instance
+After=network-online.target nss-lookup.target
+Wants=network-online.target nss-lookup.target
+
+[Service]
+User=ks2243
+Group=bwh-predict-g
+WorkingDirectory=/opt/form_qc_trackers
+ExecStartPre=/bin/sleep 30
+ExecStart=/opt/form_qc_trackers/start_server.sh
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
