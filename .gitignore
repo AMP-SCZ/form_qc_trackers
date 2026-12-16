@@ -22,3 +22,6 @@ cache/
 # Python environments
 formqc_env/
 formqc_env2/
+
+# Python environment for the dashboard on the VM
+venv/
